@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +12,7 @@ logger = logging.getLogger(__name__)
 
 SSH_SERVER_VERSION = "OpenSSH_8.9p1 Ubuntu-3ubuntu0.6"
 DEFAULT_HOST_KEY_PATH = Path("data/ssh_host_rsa_key")
+SHELL_PROMPT = "root@honeypot-srv:~# "
 
 VALID_CREDENTIALS: set[tuple[str, str]] = {
     ("root", "root"),
@@ -20,6 +22,36 @@ VALID_CREDENTIALS: set[tuple[str, str]] = {
     ("admin", "1234"),
     ("user", "user"),
 }
+
+
+def execute_ssh_fake_command(command: str) -> str:
+    """Generează răspunsuri Linux realiste pentru comenzile rulate în sesiunea SSH."""
+    cmd = command.strip()
+    if not cmd:
+        return ""
+    if cmd in {"ls", "ls -la", "ls -l"}:
+        return "backup.tar.gz  notes.txt  deploy.sh\r\n"
+    if cmd == "pwd":
+        return "/root\r\n"
+    if cmd == "whoami":
+        return "root\r\n"
+    if cmd == "id":
+        return "uid=0(root) gid=0(root) groups=0(root)\r\n"
+    if cmd.startswith("uname"):
+        return (
+            "Linux honeypot-srv 5.15.0-89-generic #99-Ubuntu SMP "
+            "x86_64 GNU/Linux\r\n"
+        )
+    if cmd == "cat notes.txt":
+        return "TODO: rotate db_admin password before Friday\r\n"
+    if cmd.startswith("cat "):
+        target = cmd[4:].strip()
+        return f"cat: {target}: Permission denied\r\n"
+    if cmd == "help":
+        return "GNU bash, version 5.1.16(1)-release (x86_64-pc-linux-gnu)\r\n"
+
+    binary = cmd.split()[0]
+    return f"bash: {binary}: command not found\r\n"
 
 
 class HoneypotSSHServer(asyncssh.SSHServer):
@@ -90,7 +122,7 @@ class HoneypotSSHServer(asyncssh.SSHServer):
 
 
 class SSHHoneypotServer:
-    """Server SSH asincron bazat pe asyncssh pentru capturarea atacurilor."""
+    """Server SSH asincron bazat pe asyncssh cu shell interactiv simulat."""
 
     def __init__(
         self,
@@ -115,6 +147,24 @@ class SSHHoneypotServer:
     def _server_factory(self) -> HoneypotSSHServer:
         return HoneypotSSHServer(event_logger=self.event_logger)
 
+    def _record_shell_command(
+        self,
+        session_id: str,
+        source_ip: str,
+        username: str,
+        command: str,
+    ) -> None:
+        """Trimite comanda rulată în sesiunea SSH către EventLogger dacă există."""
+        if self.event_logger is None:
+            return
+        self.event_logger.log_shell_command(
+            protocol="ssh",
+            session_id=session_id,
+            source_ip=source_ip,
+            username=username,
+            command=command,
+        )
+
     async def start_listening(self) -> asyncssh.SSHAcceptor:
         """Pornește listener-ul SSH și returnează obiectul acceptor."""
         key_path = self._ensure_host_key()
@@ -135,9 +185,54 @@ class SSHHoneypotServer:
         return self._server
 
     async def _handle_session(self, process: asyncssh.SSHServerProcess[Any]) -> None:
-        """Placeholder de sesiune (va fi extins cu shell-ul interactiv în Commit 8)."""
-        process.stdout.write("Welcome to Ubuntu 22.04.3 LTS\r\n")
+        """Gestionează atât execuția non-interactivă (`ssh host cmd`), cât și shell-ul."""
+        session_id = str(uuid.uuid4())
+        peer = process.get_extra_info("peername")
+        source_ip = str(peer[0]) if peer else "unknown"
+        username = str(process.get_extra_info("username") or "unknown")
+
+        if process.command:
+            cmd = str(process.command).strip()
+            if cmd:
+                self._record_shell_command(
+                    session_id=session_id,
+                    source_ip=source_ip,
+                    username=username,
+                    command=cmd,
+                )
+                output = execute_ssh_fake_command(cmd)
+                if output:
+                    process.stdout.write(output)
+                    await process.stdout.drain()
+            process.exit(0)
+            return
+
+        process.stdout.write(f"Welcome to Ubuntu 22.04.3 LTS\r\n{SHELL_PROMPT}")
         await process.stdout.drain()
+
+        async for line in process.stdin:
+            cmd = line.strip()
+            if not cmd:
+                process.stdout.write(SHELL_PROMPT)
+                await process.stdout.drain()
+                continue
+
+            self._record_shell_command(
+                session_id=session_id,
+                source_ip=source_ip,
+                username=username,
+                command=cmd,
+            )
+
+            if cmd in {"exit", "logout"}:
+                process.stdout.write("logout\r\n")
+                await process.stdout.drain()
+                break
+
+            output = execute_ssh_fake_command(cmd)
+            process.stdout.write(f"{output}{SHELL_PROMPT}")
+            await process.stdout.drain()
+
         process.exit(0)
 
     async def start(self) -> None:
