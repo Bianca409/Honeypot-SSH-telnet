@@ -28,13 +28,11 @@ class EventLogger(Protocol):
         username: str,
         password: str,
         status: str,
-    ) -> None:
-        ...
+    ) -> None: ...
 
     def log_shell_command(
         self,
         session_id: str,
         source_ip: str,
         command: str,
-    ) -> None:
-        ...
+    ) -> None: ...

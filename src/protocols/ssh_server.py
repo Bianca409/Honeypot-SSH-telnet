@@ -39,8 +39,7 @@ def execute_ssh_fake_command(command: str) -> str:
         return "uid=0(root) gid=0(root) groups=0(root)\r\n"
     if cmd.startswith("uname"):
         return (
-            "Linux honeypot-srv 5.15.0-89-generic #99-Ubuntu SMP "
-            "x86_64 GNU/Linux\r\n"
+            "Linux honeypot-srv 5.15.0-89-generic #99-Ubuntu SMP x86_64 GNU/Linux\r\n"
         )
     if cmd == "cat notes.txt":
         return "TODO: rotate db_admin password before Friday\r\n"

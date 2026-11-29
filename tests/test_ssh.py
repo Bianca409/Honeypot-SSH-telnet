@@ -67,13 +67,16 @@ async def test_ssh_auth_success_and_command_execution(tmp_path: Path) -> None:
     acceptor = await honeypot.start_listening()
     port = acceptor.get_port()
 
-    async with acceptor, asyncssh.connect(
-        "127.0.0.1",
-        port=port,
-        username="root",
-        password="123456",
-        known_hosts=None,
-    ) as conn:
+    async with (
+        acceptor,
+        asyncssh.connect(
+            "127.0.0.1",
+            port=port,
+            username="root",
+            password="123456",
+            known_hosts=None,
+        ) as conn,
+    ):
         result = await conn.run("whoami", check=True)
         assert result.stdout.strip() == "root"
 
