@@ -66,7 +66,9 @@ async def test_telnet_auth_and_shell_commands() -> None:
     async with server:
         reader, writer = await asyncio.open_connection("127.0.0.1", port)
 
-        banner_and_login = await asyncio.wait_for(reader.readuntil(b"login: "), timeout=2)
+        banner_and_login = await asyncio.wait_for(
+            reader.readuntil(b"login: "), timeout=2
+        )
         assert b"Ubuntu 22.04.3 LTS" in banner_and_login
 
         writer.write(b"root\r\n")

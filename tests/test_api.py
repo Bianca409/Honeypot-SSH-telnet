@@ -40,9 +40,7 @@ def test_get_stats_endpoint():
 
 def test_get_recent_attempts_endpoint():
     sample_attempts = [{"id": 1, "protocol": "SSH", "username": "root"}]
-    with patch(
-        "src.storage.db.get_recent_auth_attempts", return_value=sample_attempts
-    ):
+    with patch("src.storage.db.get_recent_auth_attempts", return_value=sample_attempts):
         response = client.get("/api/attempts?limit=5")
 
     assert response.status_code == 200
@@ -50,7 +48,12 @@ def test_get_recent_attempts_endpoint():
 
 
 def test_export_json_endpoint():
-    mock_summary = {"total_attacks": 1, "ssh_attacks": 1, "telnet_attacks": 0, "shell_commands": 0}
+    mock_summary = {
+        "total_attacks": 1,
+        "ssh_attacks": 1,
+        "telnet_attacks": 0,
+        "shell_commands": 0,
+    }
     with (
         patch("src.storage.db.get_summary_stats", return_value=mock_summary),
         patch("src.storage.db.get_top_passwords", return_value=[]),
@@ -62,7 +65,10 @@ def test_export_json_endpoint():
 
     assert response.status_code == 200
     assert response.headers["content-type"] == "application/json"
-    assert "attachment; filename=honeypot_export.json" in response.headers["content-disposition"]
+    assert (
+        "attachment; filename=honeypot_export.json"
+        in response.headers["content-disposition"]
+    )
 
     data = json.loads(response.text)
     assert "export_metadata" in data

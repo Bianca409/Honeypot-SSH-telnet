@@ -206,7 +206,12 @@ def get_summary_stats() -> dict:
     """Returnează un sumar general al activității honeypot-ului."""
     connection = get_connection()
     if not connection:
-        return {"total_attacks": 0, "ssh_attacks": 0, "telnet_attacks": 0, "shell_commands": 0}
+        return {
+            "total_attacks": 0,
+            "ssh_attacks": 0,
+            "telnet_attacks": 0,
+            "shell_commands": 0,
+        }
 
     try:
         cursor = connection.cursor(dictionary=True)
@@ -214,10 +219,14 @@ def get_summary_stats() -> dict:
         cursor.execute("SELECT COUNT(*) as total FROM auth_attempts")
         total = cursor.fetchone()["total"]
 
-        cursor.execute("SELECT COUNT(*) as total FROM auth_attempts WHERE protocol = 'SSH'")
+        cursor.execute(
+            "SELECT COUNT(*) as total FROM auth_attempts WHERE protocol = 'SSH'"
+        )
         ssh = cursor.fetchone()["total"]
 
-        cursor.execute("SELECT COUNT(*) as total FROM auth_attempts WHERE protocol = 'TELNET'")
+        cursor.execute(
+            "SELECT COUNT(*) as total FROM auth_attempts WHERE protocol = 'TELNET'"
+        )
         telnet = cursor.fetchone()["total"]
 
         cursor.execute("SELECT COUNT(*) as total FROM shell_commands")
@@ -232,8 +241,12 @@ def get_summary_stats() -> dict:
         }
     except Error as err:
         print(f"Eroare la citirea statisticilor generale: {err}")
-        return {"total_attacks": 0, "ssh_attacks": 0, "telnet_attacks": 0, "shell_commands": 0}
+        return {
+            "total_attacks": 0,
+            "ssh_attacks": 0,
+            "telnet_attacks": 0,
+            "shell_commands": 0,
+        }
     finally:
         if connection.is_connected():
             connection.close()
-            
