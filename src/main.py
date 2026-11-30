@@ -40,8 +40,9 @@ class DatabaseEventLogger:
         source_ip: str,
         command: str,
         username: str = "",
+        protocol: str = "",
     ) -> None:
-        _ = username
+        _ = (username, protocol)
         db.save_shell_command(
             session_id=session_id,
             source_ip=source_ip,

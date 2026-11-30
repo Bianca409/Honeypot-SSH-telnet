@@ -14,7 +14,7 @@ class HoneypotConfig:
 
 
 class EventLogger(Protocol):
-    """Contractul (interfața) pentru logarea evenimentelor.
+    """Interfața pentru logarea evenimentelor.
 
     Definește metodele pe care honeypot-ul le va apela pentru a trimite
     datele către stocarea din src/storage/db.py.
@@ -35,4 +35,6 @@ class EventLogger(Protocol):
         session_id: str,
         source_ip: str,
         command: str,
+        username: str = "",
+        protocol: str = "",
     ) -> None: ...

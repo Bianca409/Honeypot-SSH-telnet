@@ -64,7 +64,28 @@ flowchart TD
 
 ---
 
-## 3. Schema Bazei de Date (MySQL)
+## 3. Fluxul Protocoalelor (State Machines)
+
+### Telnet State Machine (Port `2323`)
+1. **TCP Connection / Handshake**: Clientul se conectează prin TCP la portul `2323` (`honeypot_app`).
+2. **Banner Sent**: Serverul trimite banner-ul (`Ubuntu 22.04.3 LTS`) și promptul `login:`.
+3. **Username Received**: Se citește numele de utilizator introdus și se cere `Password:`.
+4. **Password Received & Logging**: Se captează parola și se salvează tentativa în `auth_attempts` (`REJECTED` / `FAILED` sau `SUCCESS`).
+5. **Decision (Reject vs. Fake Shell)**:
+   - Credențialele invalide primesc `Login incorrect` (maxim 3 încercări per conexiune).
+   - Credențialele capcană (ex. `root`/`root`, `admin`/`admin`) intră în **Fake Shell** și loghează comenzile în `shell_commands`.
+
+### SSH State Machine (Port `2222`)
+1. **TCP & SSH Handshake**: Clientul se conectează pe portul `2222` (`asyncssh`), se negociază versiunea și cheile (cu cheie RSA generată automat).
+2. **Banner Exchange**: Se expune banner-ul SSH (`SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.6`).
+3. **Authentication Attempt & Logging**: Clientul trimite credențialele (`username` + `password`), iar tentativa este salvată în `auth_attempts`.
+4. **Decision (Reject vs. Fake Shell)**:
+   - Credențialele invalide sunt respinse.
+   - Credențialele capcană deschid o sesiune interactivă sau non-interactivă în **Fake Shell**, cu logarea comenzilor în `shell_commands`.
+
+---
+
+## 4. Schema Bazei de Date (MySQL)
 
 Baza de date `honeypot_db` este inițializată automat la pornire din fișierul `db/init.sql`.
 
@@ -79,7 +100,7 @@ Baza de date `honeypot_db` este inițializată automat la pornire din fișierul 
 | `source_port` | INT | NOT NULL | Portul sursă al conexiunii |
 | `username` | VARCHAR(255) | NOT NULL | Numele de utilizator încercat |
 | `password` | VARCHAR(255) | NOT NULL | Parola încercată |
-| `status` | VARCHAR(30) | DEFAULT 'REJECTED' | Stare login (`REJECTED` sau `ACCEPTED`) |
+| `status` | VARCHAR(30) | DEFAULT 'REJECTED' | Stare login (`SUCCESS`, `FAILED` sau `REJECTED`) |
 
 ### Tabel: `shell_commands`
 Înregistrează fiecare comandă executată de un atacator prins în shell-ul fals.
@@ -93,7 +114,7 @@ Baza de date `honeypot_db` este inițializată automat la pornire din fișierul 
 
 ---
 
-## 4. Modelul de Securitate & Hardening (Bug Bounty Ready)
+## 5. Modelul de Securitate & Hardening (Bug Bounty Ready)
 
 1. **Prevenire SQL Injection (SQLi)**:
    - Toate interogările din `src/storage/db.py` folosesc exclusiv **query-uri parametrizate** (`%s` prin driverul `mysql-connector-python`). Nu se folosește concatenare directă de string-uri în instrucțiuni SQL.
