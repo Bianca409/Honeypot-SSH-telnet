@@ -13,9 +13,11 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY --chown=appuser:appuser . .
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/app
 
 # Setam permisiunile pentru userul non-root
+RUN mkdir -p /app/data && chown -R appuser:appuser /app/data
 USER appuser
 
 CMD ["python", "-m", "src.main"]
