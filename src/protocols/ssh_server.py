@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import asyncio
 import logging
 import uuid
@@ -25,7 +27,7 @@ VALID_CREDENTIALS: set[tuple[str, str]] = {
 
 
 def execute_ssh_fake_command(command: str) -> str:
-    """Generează răspunsuri Linux realiste pentru comenzile rulate în sesiunea SSH."""
+    """Generează răspunsuri Linux realiste pentru comenzile rulate în SSH."""
     cmd = command.strip()
     if not cmd:
         return ""
