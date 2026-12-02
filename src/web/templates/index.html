@@ -116,7 +116,7 @@
             <td><code>{{ row.username }}</code></td>
             <td><code>{{ row.password }}</code></td>
             <td>
-              <span class="badge {{ 'badge-accepted' if 'ACCEPT' in row.status else 'badge-rejected' }}">
+              <span class="badge {{ 'badge-accepted' if 'ACCEPT' in row.status or 'SUCCESS' in row.status else 'badge-rejected' }}">
                 {{ row.status }}
               </span>
             </td>
