@@ -4,10 +4,10 @@ services:
     container_name: honeypot_mysql
     restart: always
     environment:
-      MYSQL_ROOT_PASSWORD: rootpassword
-      MYSQL_DATABASE: honeypot_db
-      MYSQL_USER: honeypot_user
-      MYSQL_PASSWORD: honeypot_pass
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-honeypot_db}
+      MYSQL_USER: ${MYSQL_USER:?Set MYSQL_USER in .env}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env}
     volumes:
       - mysql_data:/var/lib/mysql
       - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql
@@ -19,7 +19,7 @@ services:
     security_opt:
       - no-new-privileges:true
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-prootpassword"]
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -u root -p$$MYSQL_ROOT_PASSWORD"]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -32,14 +32,16 @@ services:
       db:
         condition: service_healthy
     ports:
-      - "8000:8000"   # Dashboard Web & API
-      - "2222:2222"   # Fake SSH
-      - "2323:2323"   # Fake Telnet
+      - "127.0.0.1:8000:8000"   # Dashboard Web & API (doar localhost)
+      - "2222:2222"             # Fake SSH
+      - "2323:2323"             # Fake Telnet
     environment:
-      DB_HOST: db
-      DB_USER: honeypot_user
-      DB_PASSWORD: honeypot_pass
-      DB_NAME: honeypot_db
+      DB_HOST: ${DB_HOST:-db}
+      DB_USER: ${DB_USER:?Set DB_USER in .env}
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+      DB_NAME: ${DB_NAME:-honeypot_db}
+      DASHBOARD_USER: ${DASHBOARD_USER:-admin}
+      DASHBOARD_PASSWORD: ${DASHBOARD_PASSWORD:?Set DASHBOARD_PASSWORD in .env}
     networks:
       - honeypot_net
     mem_limit: 256m

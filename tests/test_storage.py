@@ -105,3 +105,28 @@ def test_functions_handle_failed_db_connection():
         assert db.save_shell_command("sess-1", "1.2.3.4", "ls") is False
         assert db.get_recent_auth_attempts() == []
         assert db.get_recent_shell_commands() == []
+
+
+def test_long_inputs_are_truncated_before_insert():
+    mock_conn, mock_cursor = _make_mock_connection()
+    long_user = "u" * 5000
+    long_pass = "p" * 5000
+    long_cmd = "c" * 10000
+
+    with patch("src.storage.db.get_connection", return_value=mock_conn):
+        assert db.save_auth_attempt("SSH", "10.0.0.1", 2222, long_user, long_pass) is True
+        _, auth_values = mock_cursor.execute.call_args[0]
+        assert len(auth_values[3]) == db.MAX_USERNAME_LEN
+        assert len(auth_values[4]) == db.MAX_PASSWORD_LEN
+
+        assert db.save_shell_command("s" * 200, "10.0.0.1", long_cmd) is True
+        _, cmd_values = mock_cursor.execute.call_args[0]
+        assert len(cmd_values[0]) == db.MAX_SESSION_ID_LEN
+        assert len(cmd_values[2]) == db.MAX_COMMAND_LEN
+
+
+def test_get_connection_requires_db_credentials(monkeypatch):
+    monkeypatch.delenv("DB_USER", raising=False)
+    monkeypatch.delenv("DB_PASSWORD", raising=False)
+    monkeypatch.setattr(db, "_connection_pool", None)
+    assert db.get_connection() is None

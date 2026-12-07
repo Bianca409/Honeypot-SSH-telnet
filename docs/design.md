@@ -21,8 +21,9 @@ Sistemul este format din două containere principale:
 
 ```mermaid
 flowchart TD
-    subgraph ClientZone [" Rețea Externă / Atacator "]
+    subgraph ClientZone [" Rețea Externă / Clienți "]
         Attacker["Client / Atacator"]
+        Admin["Admin (127.0.0.1)"]
     end
 
     subgraph AppContainer [" Container Docker: honeypot_app "]
@@ -51,13 +52,15 @@ flowchart TD
 
     Attacker -->|SSH Connect| SSH
     Attacker -->|Telnet Connect| TELNET
-    Attacker -->|HTTP Vizualizare| WEB
+    Admin -->|HTTP + Basic Auth| WEB
     STORAGE ==>|Interogări Parametrizate anti-SQLi| MYSQL
 
     classDef client fill:#f87171,stroke:#b91c1c,stroke-width:2px,color:#fff;
+    classDef admin fill:#a78bfa,stroke:#6d28d9,stroke-width:2px,color:#fff;
     classDef app fill:#60a5fa,stroke:#1d4ed8,stroke-width:2px,color:#fff;
     classDef db fill:#34d399,stroke:#047857,stroke-width:2px,color:#fff;
     class Attacker client;
+    class Admin admin;
     class SSH,TELNET,SHELL,WEB,STORAGE app;
     class MYSQL,T1,T2 db;
 ```
@@ -116,11 +119,15 @@ Baza de date `honeypot_db` este inițializată automat la pornire din fișierul 
 
 ## 5. Modelul de Securitate & Hardening (Bug Bounty Ready)
 
-1. **Prevenire SQL Injection (SQLi)**:
-   - Toate interogările din `src/storage/db.py` folosesc exclusiv **query-uri parametrizate** (`%s` prin driverul `mysql-connector-python`). Nu se folosește concatenare directă de string-uri în instrucțiuni SQL.
-2. **Prevenire Stored Cross-Site Scripting (XSS)**:
-   - Dashboard-ul folosește motorul Jinja2 cu auto-escaping activat implicit. Orice payload injectat în câmpurile de username/parolă/comandă (ex: `<script>alert(1)</script>`) este convertit în entități HTML inofensive (`&lt;script&gt;`).
-3. **Izolare Fake Shell**:
+1. **Autentificare & Restricționare Acces Web/API**:
+   - Dashboard-ul (`/`) și endpoint-urile cu date (`/api/stats`, `/api/attempts`, `/api/commands`, `/api/export`) sunt protejate prin **HTTP Basic Auth** (verificare constant-time cu `secrets.compare_digest`, comportament *fail-closed* dacă parola nu este configurată).
+   - Portul `8000` este publicat exclusiv pe interfața locală (`127.0.0.1:8000:8000`).
+2. **Gestionare Credențiale & Protecție SQL Injection (SQLi)**:
+   - Credențialele MySQL și ale dashboard-ului sunt gestionate prin `.env` (ignorat în `.gitignore`, documentat în `.env.example`), fără parole hardcodate în cod.
+   - Toate interogările din `src/storage/db.py` folosesc exclusiv **query-uri parametrizate** (`%s` prin `MySQLConnectionPool`), trunchiere sigură a input-urilor lungi înainte de `INSERT` și execuție non-blocantă din bucla `asyncio` printr-un `ThreadPoolExecutor` în `DatabaseEventLogger`.
+3. **Prevenire Stored Cross-Site Scripting (XSS) & Clickjacking**:
+   - Dashboard-ul folosește Jinja2 cu auto-escaping activat implicit (`<script>` devine `&lt;script&gt;`), dublat de headere HTTP stricte (`Content-Security-Policy` cu `script-src 'none'`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`).
+4. **Izolare Fake Shell**:
    - Shell-ul este un mediu emulat în memorie. Nu se execută nicio comandă pe sistemul gazdă sau pe container (sunt interzise apelurile `os.system`, `subprocess` sau `eval`).
-4. **Izolare Container & Rulare Non-Root**:
-   - Containerul de aplicație rulează cu utilizatorul `appuser` (UID 1000), eliminând riscul de privilege escalation pe sistemul gazdă în eventualitatea unei vulnerabilități de securitate în container.
+5. **Izolare Container & Rulare Non-Root**:
+   - Containerul de aplicație rulează cu utilizatorul `appuser` (UID 1000), `no-new-privileges:true` și limite de resurse (`mem_limit`, `cpus`, `pids_limit`), iar containerul MySQL nu expune portul `3306` spre gazdă.

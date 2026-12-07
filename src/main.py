@@ -1,6 +1,8 @@
 import asyncio
 import contextlib
 import logging
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import uvicorn
@@ -16,6 +18,35 @@ logger = logging.getLogger(__name__)
 class DatabaseEventLogger:
     """Adaptează apelurile din protocoale către funcțiile din src.storage.db."""
 
+    def __init__(self, max_workers: int = 4) -> None:
+        self._executor = ThreadPoolExecutor(
+            max_workers=max_workers,
+            thread_name_prefix="db-writer",
+        )
+
+    def _run_non_blocking(self, func: Callable[..., Any], *args: Any, **kwargs: Any) -> None:
+        """Execută operația DB într-un thread pool dacă există un event loop activ."""
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            func(*args, **kwargs)
+            return
+
+        future = loop.run_in_executor(self._executor, lambda: func(*args, **kwargs))
+        future.add_done_callback(self._log_future_error)
+
+    @staticmethod
+    def _log_future_error(future: asyncio.Future[Any]) -> None:
+        if future.cancelled():
+            return
+        exc = future.exception()
+        if exc is not None:
+            logger.error("Eroare asincronă la scrierea în MySQL: %s", exc)
+
+    def shutdown(self) -> None:
+        """Închide thread pool-ul de scriere în baza de date."""
+        self._executor.shutdown(wait=False)
+
     def log_auth_attempt(
         self,
         protocol: str,
@@ -25,7 +56,8 @@ class DatabaseEventLogger:
         password: str,
         status: str,
     ) -> None:
-        db.save_auth_attempt(
+        self._run_non_blocking(
+            db.save_auth_attempt,
             protocol=protocol.upper(),
             source_ip=source_ip,
             source_port=source_port,
@@ -43,7 +75,8 @@ class DatabaseEventLogger:
         protocol: str = "",
     ) -> None:
         _ = (username, protocol)
-        db.save_shell_command(
+        self._run_non_blocking(
+            db.save_shell_command,
             session_id=session_id,
             source_ip=source_ip,
             command=command,
@@ -93,6 +126,7 @@ async def main() -> None:
             if not task.done():
                 task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        event_logger.shutdown()
 
 
 if __name__ == "__main__":
