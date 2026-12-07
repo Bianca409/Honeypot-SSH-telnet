@@ -1,23 +1,62 @@
+from __future__ import annotations
+
 import os
+import threading
 
-import mysql.connector
-from mysql.connector import Error
+from mysql.connector import Error, pooling
 
-DB_HOST = os.getenv("DB_HOST", "localhost")
-DB_USER = os.getenv("DB_USER", "honeypot_user")
-DB_PASSWORD = os.getenv("DB_PASSWORD", "honeypot_pass")
-DB_NAME = os.getenv("DB_NAME", "honeypot_db")
+MAX_PROTOCOL_LEN = 10
+MAX_IP_LEN = 45
+MAX_USERNAME_LEN = 255
+MAX_PASSWORD_LEN = 255
+MAX_STATUS_LEN = 30
+MAX_SESSION_ID_LEN = 64
+MAX_COMMAND_LEN = 4096
+
+_pool_lock = threading.Lock()
+_connection_pool: pooling.MySQLConnectionPool | None = None
+
+
+def _truncate(value: str, max_len: int) -> str:
+    """Limitează dimensiunea șirului pentru a respecta schema MySQL strict mode."""
+    return str(value)[:max_len]
+
+
+def _get_pool() -> pooling.MySQLConnectionPool | None:
+    """Inițializează lazy și returnează pool-ul de conexiuni MySQL."""
+    global _connection_pool
+    if _connection_pool is not None:
+        return _connection_pool
+
+    host = os.getenv("DB_HOST", "localhost")
+    user = os.getenv("DB_USER", "")
+    password = os.getenv("DB_PASSWORD", "")
+    database = os.getenv("DB_NAME", "honeypot_db")
+    if not user or not password:
+        print("Eroare configurare MySQL: DB_USER și DB_PASSWORD trebuie setate.")
+        return None
+
+    with _pool_lock:
+        if _connection_pool is None:
+            _connection_pool = pooling.MySQLConnectionPool(
+                pool_name="honeypot_pool",
+                pool_size=5,
+                host=host,
+                user=user,
+                password=password,
+                database=database,
+                connection_timeout=5,
+            )
+    return _connection_pool
 
 
 def get_connection():
-    """Creează și returnează o conexiune la baza de date MySQL."""
+    """Obține și returnează o conexiune din pool-ul MySQL."""
     try:
-        return mysql.connector.connect(
-            host=DB_HOST,
-            user=DB_USER,
-            password=DB_PASSWORD,
-            database=DB_NAME,
-        )
+        pool = _get_pool()
+        if pool is None:
+            return None
+        return pool.get_connection()
     except Error as err:
         print(f"Eroare la conectarea la MySQL: {err}")
         return None
@@ -41,7 +80,14 @@ def save_auth_attempt(
         "(protocol, source_ip, source_port, username, password, status) "
         "VALUES (%s, %s, %s, %s, %s, %s)"
     )
-    values = (protocol, source_ip, source_port, username, password, status)
+    values = (
+        _truncate(protocol, MAX_PROTOCOL_LEN),
+        _truncate(source_ip, MAX_IP_LEN),
+        source_port,
+        _truncate(username, MAX_USERNAME_LEN),
+        _truncate(password, MAX_PASSWORD_LEN),
+        _truncate(status, MAX_STATUS_LEN),
+    )
 
     try:
         cursor = connection.cursor()
@@ -67,7 +113,11 @@ def save_shell_command(session_id: str, source_ip: str, command: str) -> bool:
         "INSERT INTO shell_commands (session_id, source_ip, command) "
         "VALUES (%s, %s, %s)"
     )
-    values = (session_id, source_ip, command)
+    values = (
+        _truncate(session_id, MAX_SESSION_ID_LEN),
+        _truncate(source_ip, MAX_IP_LEN),
+        _truncate(command, MAX_COMMAND_LEN),
+    )
 
     try:
         cursor = connection.cursor()

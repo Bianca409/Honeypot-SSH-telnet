@@ -17,10 +17,12 @@ Aplicația este un serviciu-capcană (honeypot) containerizat care emulează ser
   * Vizualizare ultimele tentative de login și comenzi din shell.
   * Export al logurilor în format **JSON** (`/api/export`).
 * **Măsuri de securitate:**
-  * Query-uri SQL parametrizate (`mysql-connector`) pentru prevenirea SQL Injection.
-  * Auto-escaping Jinja2 + headere stricte `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` pentru prevenirea XSS și clickjacking.
+  * Autentificare **HTTP Basic Auth** (comparație constant-time) pe dashboard și endpoint-urile API cu date, plus legare strictă pe `127.0.0.1:8000`.
+  * Credențiale MySQL și dashboard gestionate prin `.env` (ignorat de Git, cu șablon `.env.example`), fără parole hardcodate în repository.
+  * Query-uri SQL parametrizate (`mysql-connector` cu `MySQLConnectionPool`), trunchiere sigură a input-urilor la limitele schemei și scriere non-blocantă din `asyncio` (`ThreadPoolExecutor`).
+  * Auto-escaping Jinja2 + headere stricte `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Cache-Control: no-store`.
   * Validare și paginare (`limit`, `offset`) pe endpoint-urile API.
-  * Container `app` rulat cu utilizator non-root (`appuser`), `no-new-privileges:true` și limite de CPU/RAM în Docker Compose.
+  * Container `app` rulat cu utilizator non-root (`appuser`), `no-new-privileges:true` și limite de CPU/RAM/PID în Docker Compose.
 
 ---
 
@@ -32,18 +34,23 @@ Aplicația este un serviciu-capcană (honeypot) containerizat care emulează ser
    cd Honeypot-SSH-telnet
    ```
 
-2. Pornește aplicația și baza de date MySQL cu o singură comandă:
+2. Configurează variabilele de mediu (credențiale MySQL și parolă dashboard):
+   ```bash
+   cp .env.example .env
+   ```
+
+3. Pornește aplicația și baza de date MySQL cu o singură comandă:
    ```bash
    docker compose up --build
    ```
 
-3. Accesează interfața web și API-ul:
-   * **Dashboard Web:** `http://localhost:8000/`
-   * **Health check:** `http://localhost:8000/api/health`
-   * **Statistici JSON:** `http://localhost:8000/api/stats`
-   * **Export JSON:** `http://localhost:8000/api/export`
+4. Accesează interfața web și API-ul (doar pe `localhost`, cu credențialele `DASHBOARD_USER` / `DASHBOARD_PASSWORD` din `.env`):
+   * **Dashboard Web:** `http://127.0.0.1:8000/`
+   * **Health check:** `http://127.0.0.1:8000/api/health`
+   * **Statistici JSON:** `http://127.0.0.1:8000/api/stats`
+   * **Export JSON:** `http://127.0.0.1:8000/api/export`
 
-4. Populează baza de date cu atacuri simulate (din containerul `app`):
+5. Populează baza de date cu atacuri simulate (din containerul `app`):
    ```bash
    docker compose exec app python scripts/simulate_attacks.py
    ```
@@ -52,14 +59,14 @@ Aplicația este un serviciu-capcană (honeypot) containerizat care emulează ser
 
 ## Endpoint-uri API
 
-| Metodă | Rută | Descriere |
-| :--- | :--- | :--- |
-| `GET` | `/` | Dashboard HTML cu statistici, top parole/IP-uri și loguri live |
-| `GET` | `/api/health` | Verifică starea backend-ului |
-| `GET` | `/api/stats` | Sumar atacuri, top 10 parole și top 10 IP-uri |
-| `GET` | `/api/attempts?limit=50&offset=0` | Tentative recente de autentificare (`limit` 1–200) |
-| `GET` | `/api/commands?limit=50&offset=0` | Comenzi rulate în fake shell (`limit` 1–200) |
-| `GET` | `/api/export?limit=200&offset=0` | Descarcă datele și statisticile în format JSON (`limit` 1–500) |
+| Metodă | Rută | Auth | Descriere |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/` | Basic Auth | Dashboard HTML cu statistici, top parole/IP-uri și loguri live |
+| `GET` | `/api/health` | Public | Verifică starea backend-ului |
+| `GET` | `/api/stats` | Basic Auth | Sumar atacuri, top 10 parole și top 10 IP-uri |
+| `GET` | `/api/attempts?limit=50&offset=0` | Basic Auth | Tentative recente de autentificare (`limit` 1–200) |
+| `GET` | `/api/commands?limit=50&offset=0` | Basic Auth | Comenzi rulate în fake shell (`limit` 1–200) |
+| `GET` | `/api/export?limit=200&offset=0` | Basic Auth | Descarcă datele și statisticile în format JSON (`limit` 1–500) |
 
 ---
 
@@ -104,6 +111,7 @@ pytest tests/
 │   ├── test_ssh.py
 │   ├── test_storage.py
 │   └── test_telnet.py
+├── .env.example
 ├── Dockerfile
 ├── docker-compose.yml
 ├── pyproject.toml

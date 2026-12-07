@@ -1,11 +1,15 @@
 """FastAPI Backend și Dashboard Web pentru SSH/Telnet Honeypot."""
 
 import json
+import os
+import secrets
 from datetime import datetime
 from pathlib import Path
+from typing import Optional
 
-from fastapi import FastAPI, Query, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, status
 from fastapi.responses import HTMLResponse
+from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
@@ -18,6 +22,42 @@ app = FastAPI(
     description="API și Dashboard pentru monitorizarea atacurilor din honeypot.",
     version="1.0.0",
 )
+security = HTTPBasic(auto_error=False)
+SECURITY_DEP = Depends(security)
+
+
+def verify_dashboard_credentials(
+    credentials: Optional[HTTPBasicCredentials] = SECURITY_DEP,  # noqa: UP045
+) -> str:
+    """Verifică credențialele HTTP Basic folosind comparație constant-time."""
+    expected_user = os.getenv("DASHBOARD_USER", "admin")
+    expected_password = os.getenv("DASHBOARD_PASSWORD", "")
+
+    if not expected_password or credentials is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Autentificare necesară",
+            headers={"WWW-Authenticate": "Basic"},
+        )
+
+    valid_user = secrets.compare_digest(
+        credentials.username.encode("utf-8"),
+        expected_user.encode("utf-8"),
+    )
+    valid_pass = secrets.compare_digest(
+        credentials.password.encode("utf-8"),
+        expected_password.encode("utf-8"),
+    )
+    if not (valid_user and valid_pass):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Credențiale invalide",
+            headers={"WWW-Authenticate": "Basic"},
+        )
+    return credentials.username
+
+
+AUTH_DEP = Depends(verify_dashboard_credentials)
 
 
 @app.middleware("http")
@@ -36,6 +76,7 @@ async def add_security_headers(request: Request, call_next):
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Cache-Control"] = "no-store"
     return response
 
 
@@ -44,7 +85,10 @@ templates = Jinja2Templates(directory=BASE_DIR / "templates")
 
 
 @app.get("/", response_class=HTMLResponse)
-def dashboard(request: Request):
+def dashboard(
+    request: Request,
+    _user: str = AUTH_DEP,
+):
     """Randează pagina principală a Dashboard-ului Web (cu auto-escaping XSS)."""
     context = {
         "request": request,
@@ -64,7 +108,7 @@ def health_check():
 
 
 @app.get("/api/stats")
-def get_stats():
+def get_stats(_user: str = AUTH_DEP):
     """Returnează statisticile agregate (top parole, top IP-uri, totaluri)."""
     return {
         "summary": db.get_summary_stats(),
@@ -77,6 +121,7 @@ def get_stats():
 def get_recent_attempts(
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
+    _user: str = AUTH_DEP,
 ):
     """Returnează cele mai recente tentative de autentificare captate (paginate)."""
     return {"attempts": db.get_recent_auth_attempts(limit=limit, offset=offset)}
@@ -86,6 +131,7 @@ def get_recent_attempts(
 def get_recent_commands(
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
+    _user: str = AUTH_DEP,
 ):
     """Returnează comenzile rulate de atacatori în fake shell (paginate)."""
     return {"commands": db.get_recent_shell_commands(limit=limit, offset=offset)}
@@ -95,6 +141,7 @@ def get_recent_commands(
 def export_json(
     limit: int = Query(200, ge=1, le=500),
     offset: int = Query(0, ge=0),
+    _user: str = AUTH_DEP,
 ):
     """Exportă logurile în format JSON (cu limită și paginare)."""
     export_data = {

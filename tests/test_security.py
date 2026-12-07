@@ -1,10 +1,18 @@
 from unittest.mock import patch
 
+import pytest
 from fastapi.testclient import TestClient
 
 from src.web.app import app
 
 client = TestClient(app)
+AUTH = ("admin", "test-secret-password")
+
+
+@pytest.fixture(autouse=True)
+def dashboard_auth_env(monkeypatch):
+    monkeypatch.setenv("DASHBOARD_USER", "admin")
+    monkeypatch.setenv("DASHBOARD_PASSWORD", "test-secret-password")
 
 
 def test_dashboard_escapes_xss_payloads():
@@ -44,7 +52,7 @@ def test_dashboard_escapes_xss_payloads():
         patch("src.storage.db.get_recent_auth_attempts", return_value=mock_attempts),
         patch("src.storage.db.get_recent_shell_commands", return_value=mock_commands),
     ):
-        response = client.get("/")
+        response = client.get("/", auth=AUTH)
 
     assert response.status_code == 200
     assert xss_payload not in response.text
@@ -62,20 +70,21 @@ def test_security_headers_present():
     assert response.headers.get("X-Content-Type-Options") == "nosniff"
     assert response.headers.get("X-Frame-Options") == "DENY"
     assert response.headers.get("Referrer-Policy") == "no-referrer"
+    assert response.headers.get("Cache-Control") == "no-store"
 
 
 def test_api_pagination_and_limit_validation():
-    assert client.get("/api/attempts?limit=0").status_code == 422
-    assert client.get("/api/attempts?limit=201").status_code == 422
-    assert client.get("/api/attempts?offset=-1").status_code == 422
+    assert client.get("/api/attempts?limit=0", auth=AUTH).status_code == 422
+    assert client.get("/api/attempts?limit=201", auth=AUTH).status_code == 422
+    assert client.get("/api/attempts?offset=-1", auth=AUTH).status_code == 422
 
-    assert client.get("/api/commands?limit=0").status_code == 422
-    assert client.get("/api/commands?limit=201").status_code == 422
-    assert client.get("/api/commands?offset=-1").status_code == 422
+    assert client.get("/api/commands?limit=0", auth=AUTH).status_code == 422
+    assert client.get("/api/commands?limit=201", auth=AUTH).status_code == 422
+    assert client.get("/api/commands?offset=-1", auth=AUTH).status_code == 422
 
-    assert client.get("/api/export?limit=501").status_code == 422
+    assert client.get("/api/export?limit=501", auth=AUTH).status_code == 422
 
     with patch("src.storage.db.get_recent_auth_attempts", return_value=[]) as mock_attempts:
-        resp = client.get("/api/attempts?limit=10&offset=20")
+        resp = client.get("/api/attempts?limit=10&offset=20", auth=AUTH)
         assert resp.status_code == 200
         mock_attempts.assert_called_once_with(limit=10, offset=20)
