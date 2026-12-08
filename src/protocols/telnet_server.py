@@ -6,6 +6,7 @@ import uuid
 from enum import Enum
 
 from src.core.config import EventLogger, HoneypotConfig
+from src.core.rate_limiter import ConnectionRateLimiter
 
 logger = logging.getLogger(__name__)
 
@@ -13,8 +14,12 @@ TELNET_BANNER = "\r\nUbuntu 22.04.3 LTS\r\n"
 LOGIN_PROMPT = "login: "
 PASSWORD_PROMPT = "Password: "
 AUTH_FAILED_MSG = "\r\nLogin incorrect\r\n"
+RATE_LIMIT_MSG = "\r\nToo many connections or requests. Try again later.\r\n"
 SHELL_PROMPT = "root@honeypot-srv:~# "
 MAX_AUTH_ATTEMPTS = 3
+MAX_LINE_BYTES = 4096
+MAX_LINE_CHARS = 1024
+DEFAULT_READ_TIMEOUT = 30.0
 
 
 class TelnetAuthState(str, Enum):
@@ -32,13 +37,17 @@ class TelnetHoneypotServer:
         self,
         config: HoneypotConfig,
         event_logger: EventLogger | None = None,
+        rate_limiter: ConnectionRateLimiter | None = None,
+        read_timeout: float = DEFAULT_READ_TIMEOUT,
     ) -> None:
         self.config = config
         self.event_logger = event_logger
+        self.rate_limiter = rate_limiter or ConnectionRateLimiter()
+        self.read_timeout = read_timeout
         self._server: asyncio.AbstractServer | None = None
 
     def _clean_input(self, raw_data: bytes) -> str:
-        """Curăță bytes Telnet (inclusiv comenzi IAC 0xFF) și returnează textul."""
+        """Curăță bytes Telnet (inclusiv comenzi IAC 0xFF) și limitează lungimea."""
         filtered = bytearray()
         idx = 0
         length = len(raw_data)
@@ -49,7 +58,8 @@ class TelnetHoneypotServer:
                 continue
             filtered.append(byte)
             idx += 1
-        return filtered.decode("utf-8", errors="ignore").strip("\r\n\x00")
+        cleaned = filtered.decode("utf-8", errors="ignore").strip("\r\n\x00")
+        return cleaned[:MAX_LINE_CHARS]
 
     def _verify_credentials(self, username: str, password: str) -> bool:
         """Acceptă o listă realistă de credențiale de test/atacatori."""
@@ -136,8 +146,37 @@ class TelnetHoneypotServer:
         writer.write(text.encode("utf-8"))
         await writer.drain()
 
+    async def _drain_overrun(self, reader: asyncio.StreamReader, consumed: int) -> None:
+        """Consumă octeții în exces după un LimitOverrunError fără a bloca loop-ul."""
+        to_discard = max(consumed, MAX_LINE_BYTES)
+        while to_discard > 0:
+            chunk = await reader.read(min(to_discard, MAX_LINE_BYTES))
+            if not chunk:
+                break
+            to_discard -= len(chunk)
+        # Consumă și restul până la următorul \n dacă există
+        while True:
+            chunk = await reader.read(MAX_LINE_BYTES)
+            if not chunk or b"\n" in chunk:
+                break
+
     async def _read_line(self, reader: asyncio.StreamReader) -> str | None:
-        raw = await reader.readline()
+        """Citește o linie cu timeout (Slowloris) și protecție la linii foarte lungi."""
+        try:
+            raw = await asyncio.wait_for(
+                reader.readline(), timeout=self.read_timeout
+            )
+        except TimeoutError:
+            logger.info("Timeout la citirea liniei Telnet (posibil Slowloris)")
+            return None
+        except asyncio.LimitOverrunError as err:
+            logger.warning(
+                "Linie Telnet prea lungă (LimitOverrunError, consumed=%s); se trunchiază",
+                err.consumed,
+            )
+            await self._drain_overrun(reader, err.consumed)
+            return ""
+
         if not raw:
             return None
         return self._clean_input(raw)
@@ -146,9 +185,23 @@ class TelnetHoneypotServer:
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> None:
         peer = writer.get_extra_info("peername")
-        source_ip = peer[0] if peer else "unknown"
+        source_ip = str(peer[0]) if peer else "unknown"
         source_port = int(peer[1]) if peer and len(peer) > 1 else 0
         session_id = str(uuid.uuid4())
+
+        if not await self.rate_limiter.allow_connection(source_ip):
+            logger.warning(
+                "Conexiune Telnet respinsă prin rate limit de la %s:%s",
+                source_ip,
+                source_port,
+            )
+            try:
+                await self._send_line(writer, RATE_LIMIT_MSG)
+            except (ConnectionResetError, BrokenPipeError, OSError):
+                pass
+            writer.close()
+            await writer.wait_closed()
+            return
 
         logger.info(
             "Conexiune Telnet nouă (%s) de la %s:%s",
@@ -220,6 +273,7 @@ class TelnetHoneypotServer:
                 source_port,
             )
         finally:
+            await self.rate_limiter.release_connection(source_ip)
             writer.close()
             await writer.wait_closed()
             logger.info("Conexiune Telnet închisă de la %s:%s", source_ip, source_port)
@@ -267,6 +321,7 @@ class TelnetHoneypotServer:
             self.handle_client,
             host=self.config.host,
             port=self.config.telnet_port,
+            limit=MAX_LINE_BYTES,
         )
         logger.info(
             "Serverul Telnet ascultă pe %s:%s",
