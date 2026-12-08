@@ -81,6 +81,7 @@ def test_get_recent_auth_attempts_returns_rows():
 
     assert rows == sample_rows
     query, values = mock_cursor.execute.call_args[0]
+    assert "ORDER BY timestamp DESC, id DESC" in query
     assert "LIMIT %s" in query
     assert values == (10,)
     mock_conn.cursor.assert_called_once_with(dictionary=True)
@@ -95,6 +96,7 @@ def test_get_recent_shell_commands_returns_rows():
 
     assert rows == sample_rows
     query, values = mock_cursor.execute.call_args[0]
+    assert "ORDER BY timestamp DESC, id DESC" in query
     assert "LIMIT %s" in query
     assert values == (5,)
 
