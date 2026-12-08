@@ -143,7 +143,7 @@ def get_recent_auth_attempts(limit: int = 50, offset: int = 0) -> list[dict]:
         "SELECT id, timestamp, protocol, source_ip, source_port, "
         "username, password, status "
         "FROM auth_attempts "
-        "ORDER BY timestamp DESC "
+        "ORDER BY timestamp DESC, id DESC "
         "LIMIT %s"
     )
     params: tuple[int, ...] = (limit,)
@@ -174,7 +174,7 @@ def get_recent_shell_commands(limit: int = 50, offset: int = 0) -> list[dict]:
     query = (
         "SELECT id, session_id, timestamp, source_ip, command "
         "FROM shell_commands "
-        "ORDER BY timestamp DESC "
+        "ORDER BY timestamp DESC, id DESC "
         "LIMIT %s"
     )
     params: tuple[int, ...] = (limit,)

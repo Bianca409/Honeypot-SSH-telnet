@@ -34,7 +34,7 @@ Aplicația este un serviciu-capcană (honeypot) containerizat care emulează ser
    cd Honeypot-SSH-telnet
    ```
 
-2. Configurează variabilele de mediu (credențiale MySQL și parolă dashboard):
+2. Configurează variabilele de mediu (obligatoriu înainte de pornire, deoarece `docker-compose.yml` nu conține parole hardcodate):
    ```bash
    cp .env.example .env
    ```
@@ -94,7 +94,9 @@ pytest tests/
 ├── scripts/
 │   └── simulate_attacks.py
 ├── src/
-│   ├── core/config.py
+│   ├── core/
+│   │   ├── config.py
+│   │   └── rate_limiter.py
 │   ├── protocols/
 │   │   ├── ssh_server.py
 │   │   └── telnet_server.py
@@ -111,9 +113,12 @@ pytest tests/
 │   ├── test_ssh.py
 │   ├── test_storage.py
 │   └── test_telnet.py
+├── .dockerignore
 ├── .env.example
+├── CHANGELOG.md
 ├── Dockerfile
 ├── docker-compose.yml
+├── postmortem.md
 ├── pyproject.toml
 └── requirements.txt
 ```
