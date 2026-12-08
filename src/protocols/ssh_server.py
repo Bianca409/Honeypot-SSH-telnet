@@ -9,6 +9,7 @@ from typing import Any
 import asyncssh
 
 from src.core.config import EventLogger, HoneypotConfig
+from src.core.rate_limiter import ConnectionRateLimiter
 
 logger = logging.getLogger(__name__)
 
@@ -58,24 +59,62 @@ def execute_ssh_fake_command(command: str) -> str:
 class HoneypotSSHServer(asyncssh.SSHServer):
     """Gestionează conexiunile și autentificarea pentru fiecare client SSH."""
 
-    def __init__(self, event_logger: EventLogger | None = None) -> None:
+    def __init__(
+        self,
+        event_logger: EventLogger | None = None,
+        rate_limiter: ConnectionRateLimiter | None = None,
+    ) -> None:
         self.event_logger = event_logger
+        self.rate_limiter = rate_limiter or ConnectionRateLimiter()
         self._source_ip: str = "unknown"
         self._source_port: int = 0
         self._username: str = ""
+        self._slot_acquired: bool = False
 
     def connection_made(self, conn: asyncssh.SSHServerConnection) -> None:
         peer = conn.get_extra_info("peername")
         if peer:
             self._source_ip = str(peer[0])
             self._source_port = int(peer[1]) if len(peer) > 1 else 0
+
+        loop = asyncio.get_running_loop()
+        task = loop.create_task(self.rate_limiter.allow_connection(self._source_ip))
+        task.add_done_callback(self._on_conn_check_done)
+
         logger.info(
             "Conexiune SSH nouă de la %s:%s",
             self._source_ip,
             self._source_port,
         )
 
+    def _on_conn_check_done(self, task: asyncio.Task[bool]) -> None:
+        if task.cancelled():
+            return
+        exc = task.exception()
+        if exc is not None:
+            logger.debug("Verificarea rate limit SSH oprită: %s", exc)
+            return
+        if not task.result():
+            logger.warning(
+                "Conexiune SSH respinsă prin rate limit de la %s:%s",
+                self._source_ip,
+                self._source_port,
+            )
+            return
+        self._slot_acquired = True
+
     def connection_lost(self, exc: Exception | None) -> None:
+        if self._slot_acquired:
+            try:
+                loop = asyncio.get_running_loop()
+                loop.create_task(self.rate_limiter.release_connection(self._source_ip))
+            except RuntimeError:
+                logger.debug(
+                    "Nu s-a putut elibera slotul SSH pentru %s: loop-ul este închis",
+                    self._source_ip,
+                )
+            self._slot_acquired = False
+
         if exc:
             logger.warning(
                 "Conexiune SSH închisă cu eroare de la %s:%s: %s",
@@ -99,6 +138,25 @@ class HoneypotSSHServer(asyncssh.SSHServer):
 
     def validate_password(self, username: str, password: str) -> bool:
         self._username = username
+        try:
+            loop = asyncio.get_running_loop()
+            if not loop.is_running():
+                allowed = loop.run_until_complete(
+                    self.rate_limiter.allow_attempt(self._source_ip)
+                )
+                if not allowed:
+                    logger.warning(
+                        "Rată autentificare SSH depășită pentru '%s' de la %s:%s",
+                        username,
+                        self._source_ip,
+                        self._source_port,
+                    )
+                    return False
+        except RuntimeError:
+            logger.debug(
+                "Verificarea rate limit la autentificare SSH sărită: niciun loop activ"
+            )
+
         is_valid = (username, password) in VALID_CREDENTIALS
         status = "SUCCESS" if is_valid else "FAILED"
 
@@ -130,10 +188,12 @@ class SSHHoneypotServer:
         config: HoneypotConfig,
         event_logger: EventLogger | None = None,
         host_key_path: Path = DEFAULT_HOST_KEY_PATH,
+        rate_limiter: ConnectionRateLimiter | None = None,
     ) -> None:
         self.config = config
         self.event_logger = event_logger
         self.host_key_path = host_key_path
+        self.rate_limiter = rate_limiter or ConnectionRateLimiter()
         self._server: asyncssh.SSHAcceptor | None = None
 
     def _ensure_host_key(self) -> Path:
@@ -146,7 +206,10 @@ class SSHHoneypotServer:
         return self.host_key_path
 
     def _server_factory(self) -> HoneypotSSHServer:
-        return HoneypotSSHServer(event_logger=self.event_logger)
+        return HoneypotSSHServer(
+            event_logger=self.event_logger,
+            rate_limiter=self.rate_limiter,
+        )
 
     def _record_shell_command(
         self,
